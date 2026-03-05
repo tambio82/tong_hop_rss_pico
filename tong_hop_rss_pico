@@ -1,0 +1,165 @@
+
+import feedparser
+import pandas as pd
+from datetime import datetime
+
+# ==========================
+# 1. Danh sách RSS cần đọc
+# ==========================
+rss_urls = [
+    "http://www.fertstert.org/current.rss",
+    "http://journal.frontiersin.org/journal/endocrinology/rss",
+    "http://humrep.oxfordjournals.org/rss/ahead.xml",
+    "http://humrep.oxfordjournals.org/rss/current.xml",
+    "http://humupd.oxfordjournals.org/rss/ahead.xml",
+    "http://molehr.oxfordjournals.org/rss/ahead.xml",
+    "http://molehr.oxfordjournals.org/rss/current.xml",
+    "http://www.rbmojournal.com/current.rss",
+    "http://rss.sciencedirect.com/publication/science/00150282",
+    "http://rss.sciencedirect.com/publication/science/02628856",
+    "http://onlinelibrary.wiley.com/rss/journal/10.1111/(ISSN)1600-0897",
+    "https://aspire-reproduction.org/feed/",
+    "http://feeds.feedburner.com/NewAndUpdatedSummaries",
+    "http://feeds.feedburner.com/PodcastsFromTheCochraneLibrary",
+    "https://aspire-reproduction.org/comments/feed/",
+    "http://humupd.oxfordjournals.org/rss/current.xml",
+    "http://www.ovarianresearch.com/latest/rss",
+    "http://natural-fertility-info.com/feed",
+    "http://www.publish.csiro.au/RSS_Feed/CSIRO_Publishing_Recent_RD.xml",
+    "http://doctorandpatient.blogspot.com/feeds/posts/default",
+]
+
+# ==========================
+# 2. Hàm tiện ích
+# ==========================
+
+def safe_get(entry, *keys, default="Không có thông tin"):
+    """
+    Lấy giá trị an toàn từ một entry RSS với nhiều khả năng key khác nhau.
+    """
+    for key in keys:
+        value = entry.get(key)
+        if value:
+            return value
+    return default
+
+
+def parse_pub_date(entry):
+    """
+    Chuẩn hóa ngày đăng về dạng dd/mm/yyyy nếu có thể.
+    """
+    # RSS thường có 'published', 'updated', hoặc 'pubDate'
+    date_str = safe_get(entry, "published", "updated", "pubDate", default="")
+    if not date_str:
+        return "Chưa xác định"
+    for fmt in [
+        "%a, %d %b %Y %H:%M:%S %Z",  # Wed, 05 Mar 2025 10:30:00 GMT
+        "%Y-%m-%dT%H:%M:%SZ",        # 2025-03-05T10:30:00Z
+        "%Y-%m-%d",                  # 2025-03-05
+    ]:
+        try:
+            dt = datetime.strptime(date_str[:len(fmt)], fmt)
+            return dt.strftime("%d/%m/%Y")
+        except Exception:
+            continue
+    # Nếu không parse được giữ nguyên chuỗi gốc
+    return date_str
+
+
+def extract_authors(entry):
+    """
+    Cố gắng lấy tên tác giả từ các trường trong RSS.
+    """
+    # Một số feed có 'author', một số có 'authors' dạng list
+    if "authors" in entry and entry["authors"]:
+        authors = [a.get("name", "") for a in entry["authors"] if a.get("name")]
+        if authors:
+            return ", ".join(authors)
+    author = safe_get(entry, "author", "dc_creator", default="Chưa xác định")
+    return author
+
+
+# ==========================
+# 3. Thu thập dữ liệu từ tất cả RSS
+# ==========================
+
+rows = []
+stt = 1  # Số thứ tự toàn bảng
+
+for url in rss_urls:
+    print(f"Đang đọc RSS: {url}")
+    feed = feedparser.parse(url)
+
+    # Lấy tối đa 10 bài mới nhất
+    entries = feed.entries[:10]
+
+    for e in entries:
+        ngay_dang = parse_pub_date(e)
+        ten_de_tai = safe_get(e, "title", default="Không có tiêu đề")
+        tac_gia = extract_authors(e)
+
+        # RSS thường có summary/description, ta tạm đưa vào mô tả,
+        # sau này anh/chị có thể dùng để tự tóm tắt mục tiêu, phương pháp, kết quả.
+        mo_ta = safe_get(e, "summary", "description", default="Không có tóm tắt")
+
+        # Vì RSS không đủ thông tin sâu (quốc gia, mục tiêu, PP, KQ, PICO),
+        # ta điền mặc định là "Chưa xác định" để anh/chị xem toàn văn bài rồi cập nhật.
+        row = {
+            "So thu tu": stt,
+            "Nguon RSS": url,
+            "Ngay dang": ngay_dang,
+            "Ten de tai": ten_de_tai,
+            "Tac gia": tac_gia,
+            "Quoc gia": "Chưa xác định",
+            # Gợi ý: Anh/chị có thể dùng cột 'Mo ta tu RSS' để đọc nhanh và
+            # điền lại 3 cột dưới cho chính xác sau.
+            "Muc tieu nghien cuu": "Chưa xác định",
+            "Phuong phap nghien cuu": "Chưa xác định",
+            "Ket qua nghien cuu": "Chưa xác định",
+            "Diem manh": "Chưa xác định",
+            "Diem han che": "Chưa xác định",
+            "P (Population)": "Chưa xác định",
+            "I (Intervention/Exposure)": "Chưa xác định",
+            "C (Comparison)": "Chưa xác định",
+            "O (Outcome)": "Chưa xác định",
+            # Thêm cột mô tả để hỗ trợ đọc nhanh
+            "Mo ta tu RSS": mo_ta,
+            "Link bai bao": safe_get(e, "link", default="Không có link"),
+        }
+
+        rows.append(row)
+        stt += 1
+
+# ==========================
+# 4. Xuất ra file Excel
+# ==========================
+
+df = pd.DataFrame(rows)
+
+# Đảm bảo thứ tự cột rõ ràng
+columns_order = [
+    "So thu tu",
+    "Nguon RSS",
+    "Ngay dang",
+    "Ten de tai",
+    "Tac gia",
+    "Quoc gia",
+    "Muc tieu nghien cuu",
+    "Phuong phap nghien cuu",
+    "Ket qua nghien cuu",
+    "Diem manh",
+    "Diem han che",
+    "P (Population)",
+    "I (Intervention/Exposure)",
+    "C (Comparison)",
+    "O (Outcome)",
+    "Mo ta tu RSS",
+    "Link bai bao",
+]
+
+df = df[columns_order]
+
+output_file = "Tong_hop_RSS_PICO_10_bai_moi_nhat_moi_nguon.xlsx"
+df.to_excel(output_file, index=False, engine="openpyxl")
+
+print(f"Đã xuất file: {output_file}")
